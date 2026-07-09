@@ -113,18 +113,30 @@ BEGIN
 
     /* --- tạo login + user --- */
     DECLARE @sql nvarchar(max);
-    SET @sql = N'CREATE LOGIN ' + QUOTENAME(@login)
-             + N' WITH PASSWORD = ' + QUOTENAME(@pass, '''')
-             + N', CHECK_POLICY = OFF, DEFAULT_DATABASE = NGANHANG';
-    EXEC (@sql);
-    SET @sql = N'CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login);
-    EXEC (@sql);
+    IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = @login)
+    BEGIN
+        SET @sql = N'CREATE LOGIN ' + QUOTENAME(@login)
+                 + N' WITH PASSWORD = ' + QUOTENAME(@pass, '''')
+                 + N', CHECK_POLICY = OFF, DEFAULT_DATABASE = NGANHANG';
+        EXEC (@sql);
+    END
+    IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @login)
+    BEGIN
+        SET @sql = N'CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login);
+        EXEC (@sql);
+    END
 
     /* --- gán nhóm --- */
     IF @nhom = N'NganHang'
     BEGIN
-        SET @sql = N'ALTER SERVER ROLE R_NGANHANG ADD MEMBER ' + QUOTENAME(@login); EXEC (@sql);
-        SET @sql = N'ALTER ROLE r_NganHang ADD MEMBER ' + QUOTENAME(@login);        EXEC (@sql);
+        IF IS_SRVROLEMEMBER('R_NGANHANG', @login) <> 1
+        BEGIN
+            SET @sql = N'ALTER SERVER ROLE R_NGANHANG ADD MEMBER ' + QUOTENAME(@login); EXEC (@sql);
+        END
+        IF IS_ROLEMEMBER('r_NganHang', @login) <> 1
+        BEGIN
+            SET @sql = N'ALTER ROLE r_NganHang ADD MEMBER ' + QUOTENAME(@login);        EXEC (@sql);
+        END
         /* login NganHang phải vào được mọi chi nhánh -> nhân sang server kia */
         IF @lan_truyen = 1
         BEGIN
@@ -140,13 +152,25 @@ BEGIN
     END
     ELSE IF @nhom = N'ChiNhanh'
     BEGIN
-        SET @sql = N'ALTER SERVER ROLE R_CHINHANH ADD MEMBER ' + QUOTENAME(@login); EXEC (@sql);
-        SET @sql = N'ALTER ROLE r_ChiNhanh ADD MEMBER ' + QUOTENAME(@login);        EXEC (@sql);
+        IF IS_SRVROLEMEMBER('R_CHINHANH', @login) <> 1
+        BEGIN
+            SET @sql = N'ALTER SERVER ROLE R_CHINHANH ADD MEMBER ' + QUOTENAME(@login); EXEC (@sql);
+        END
+        IF IS_ROLEMEMBER('r_ChiNhanh', @login) <> 1
+        BEGIN
+            SET @sql = N'ALTER ROLE r_ChiNhanh ADD MEMBER ' + QUOTENAME(@login);        EXEC (@sql);
+        END
     END
     ELSE
     BEGIN
-        SET @sql = N'ALTER ROLE r_KhachHang ADD MEMBER ' + QUOTENAME(@login);       EXEC (@sql);
-        INSERT dbo.LOGIN_KH (LOGINNAME, CMND) VALUES (@login, @cmnd);
+        IF IS_ROLEMEMBER('r_KhachHang', @login) <> 1
+        BEGIN
+            SET @sql = N'ALTER ROLE r_KhachHang ADD MEMBER ' + QUOTENAME(@login);       EXEC (@sql);
+        END
+        IF NOT EXISTS (SELECT 1 FROM dbo.LOGIN_KH WHERE LOGINNAME = @login)
+        BEGIN
+            INSERT dbo.LOGIN_KH (LOGINNAME, CMND) VALUES (@login, @cmnd);
+        END
     END
 END;
 GO

@@ -16,6 +16,7 @@
 -- :r ./07_sp_giaodich/sp_RutTien.sql
 -- :r ./07_sp_giaodich/sp_ChuyenTien.sql
 -- :r ./07_sp_giaodich/sp_ChuyenNhanVien.sql
+-- :r ./07_sp_giaodich/sp_PhuHoiNhanVien.sql
 
 /* SP báo cáo */
 -- :r ./08_sp_baocao/sp_SaoKe.sql
