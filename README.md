@@ -10,6 +10,12 @@
 
 Thiết kế phân mảnh chi tiết: `docs/01_ThietKe_PhanManh.md` (chép vào báo cáo được).
 
+Mỗi procedure đã được tách riêng trong thư mục con tương ứng để dễ bảo trì:
+- `sql/07_sp_giaodich/`
+- `sql/08_sp_baocao/`
+- `sql/09_phanquyen/`
+- `sql/10_server_goc.sql` là manifest trung tâm để trình bày nguồn code
+
 ## Thứ tự chạy
 
 ```bash
@@ -28,12 +34,18 @@ SQL sql3 < DoAn_NGANHANG/sql/03_server3_TONGHOP.sql
 # 4. View + trigger: MỤC 1 trên sql1, MỤC 2 (đang comment) trên sql2
 # 5. Replication: khối SERVER1 trên sql1, khối SERVER2 (comment) trên sql2
 #    (hoặc làm bằng SSMS GUI để chụp hình Publication/Subscription cho báo cáo)
-# 6. SP giao dịch (07): sqlcmd CÓ chế độ :setvar
-docker exec -i sql1 /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C \
-  -i /dev/stdin < DoAn_NGANHANG/sql/07_sp_giaodich.sql
-#    Trên sql2: sửa 2 dòng :setvar thành REMOTE=SV_BENTHANH, LOCALCN=TANDINH rồi chạy
+# 6. SP giao dịch (07): chạy cùng file trên cả sql1 và sql2, SP tự đọc dbo.THAMSO
+SQL sql1 < DoAn_NGANHANG/sql/07_sp_giaodich.sql
+SQL sql2 < DoAn_NGANHANG/sql/07_sp_giaodich.sql
 # 7. SP báo cáo (08): chạy nguyên văn trên cả sql1 và sql2
-# 8. Phân quyền (09): chạy trên sql1 (REMOTE=SV_TANDINH) và sql2 (REMOTE=SV_BENTHANH)
+SQL sql1 < DoAn_NGANHANG/sql/08_sp_baocao.sql
+SQL sql2 < DoAn_NGANHANG/sql/08_sp_baocao.sql
+# 8. Phân quyền (09): chạy trên sql1 và sql2, SP tự lấy cấu hình từ dbo.THAMSO
+SQL sql1 < DoAn_NGANHANG/sql/09_phanquyen.sql
+SQL sql2 < DoAn_NGANHANG/sql/09_phanquyen.sql
+
+# 9. Nếu cần 1 file trung tâm để báo cáo/triển khai nguồn code
+cat DoAn_NGANHANG/sql/10_server_goc.sql
 ```
 
 Ghi chú SSMS/Azure Data Studio: kết nối `localhost,14331 / 14332 / 14333`, user `sa`.

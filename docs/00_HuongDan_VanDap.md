@@ -166,6 +166,8 @@ Hai mảnh **rời nhau theo MACN** nên đổ chung 1 bảng không bao giờ �
 - Trigger kiểm tra CMND/số TK bên server kia
 - `rpc out = true`: cho phép **gọi thủ tục** của server kia (dùng khi `sp_TaoLogin` tự nhân login sang server còn lại).
 
+**Nếu cần giải thích "server gốc":** đây là điểm hội tụ nguồn code/SP để phát hành và kiểm tra một chỗ, không phải nơi chạy nghiệp vụ lâu dài. Trong repo, file chỉ mục là `sql/10_server_goc.sql`.
+
 **View toàn cục = "trong suốt phân tán" (distribution transparency):** người dùng/app truy vấn `V_TaiKhoan_ALL` như 1 bảng bình thường, **không cần biết** dữ liệu thật nằm rải 2 server. Đây là mục tiêu lớn của CSDL phân tán: che giấu vị trí dữ liệu.
 
 ## 6. Giao dịch phân tán và 2PC (Two-Phase Commit)

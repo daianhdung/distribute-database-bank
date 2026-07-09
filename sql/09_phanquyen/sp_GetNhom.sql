@@ -1,0 +1,18 @@
+USE NGANHANG;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_GetNhom
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT Nhom = CASE
+        WHEN IS_SRVROLEMEMBER('sysadmin')   = 1 THEN N'NganHang'
+        WHEN IS_SRVROLEMEMBER('R_NGANHANG') = 1 THEN N'NganHang'
+        WHEN IS_SRVROLEMEMBER('R_CHINHANH') = 1 THEN N'ChiNhanh'
+        WHEN IS_ROLEMEMBER('r_KhachHang')   = 1 THEN N'KhachHang'
+        ELSE N'KhongCoQuyen' END,
+        LoginName = ORIGINAL_LOGIN();
+END;
+GO
+GRANT EXECUTE ON dbo.sp_GetNhom TO PUBLIC;
+GO

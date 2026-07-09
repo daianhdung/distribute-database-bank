@@ -1,6 +1,7 @@
 /* ============================================================
    STORED PROCEDURES BÁO CÁO (phần B) — chạy y hệt trên
-   server1 và server2 (dùng view *_ALL nên không cần đổi gì).
+    server1 và server2 (dùng view *_ALL nên không cần đổi gì).
+    Mỗi procedure cũng có bản riêng trong thư mục con cùng tên.
    ============================================================ */
 USE NGANHANG;
 GO

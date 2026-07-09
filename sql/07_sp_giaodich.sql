@@ -1,14 +1,8 @@
 /* ============================================================
    STORED PROCEDURES GIAO DỊCH — chạy trên CẢ server1 và server2
-   Chạy bằng sqlcmd (chế độ SQLCMD trong SSMS cũng được):
-     - Trên SERVER1: giữ nguyên 2 dòng :setvar dưới
-     - Trên SERVER2: đổi thành
-           :setvar REMOTE  SV_BENTHANH
-           :setvar LOCALCN TANDINH
+    Cấu hình site được lấy từ dbo.THAMSO(MACN_LOCAL, REMOTE_SERVER)
+    nên cùng một bản script có thể chạy lại trên từng mảnh.
    ============================================================ */
-:setvar REMOTE  SV_TANDINH
-:setvar LOCALCN BENTHANH
-
 USE NGANHANG;
 GO
 
@@ -61,8 +55,8 @@ GO
    TK chuyển bắt buộc thuộc mảnh cục bộ. TK nhận:
      - cùng server  -> giao dịch cục bộ thường
      - khác server  -> BEGIN DISTRIBUTED TRANSACTION (2PC qua MSDTC):
-                       trừ tiền cục bộ + cộng tiền trên $(REMOTE) là
-                       1 đơn vị nguyên tử, hỏng bên nào rollback cả hai. */
+                                             trừ tiền cục bộ + cộng tiền trên server đối ứng là
+                                             1 đơn vị nguyên tử, hỏng bên nào rollback cả hai. */
 CREATE OR ALTER PROCEDURE dbo.sp_ChuyenTien
     @sotk_chuyen nchar(9), @sotk_nhan nchar(9), @sotien money, @manv nchar(10)
 AS
@@ -73,12 +67,31 @@ BEGIN
     IF @sotk_chuyen = @sotk_nhan
         BEGIN RAISERROR(N'Tài khoản chuyển và nhận phải khác nhau!', 16, 1); RETURN; END
 
+    DECLARE @remote sysname,
+            @sql nvarchar(max),
+            @remote_exists bit = 0;
+    SELECT TOP (1)
+        @remote = REMOTE_SERVER
+    FROM dbo.THAMSO;
+    IF @remote IS NULL
+        BEGIN RAISERROR(N'Chưa cấu hình dbo.THAMSO cho server hiện tại!', 16, 1); RETURN; END
+
     DECLARE @sodu money =
         (SELECT SODU FROM dbo.TaiKhoan WHERE SOTK = @sotk_chuyen);
     IF @sodu IS NULL
         BEGIN RAISERROR(N'Tài khoản chuyển không thuộc chi nhánh này!', 16, 1); RETURN; END
     IF @sodu < @sotien
         BEGIN RAISERROR(N'Số dư không đủ để chuyển!', 16, 1); RETURN; END
+
+    SET @sql = N'SELECT @found = CASE WHEN EXISTS (
+                    SELECT 1 FROM ' + QUOTENAME(@remote) + N'.NGANHANG.dbo.TaiKhoan
+                    WHERE SOTK = @sotk_nhan
+                ) THEN 1 ELSE 0 END;';
+    EXEC sp_executesql
+        @sql,
+        N'@sotk_nhan nchar(9), @found bit OUTPUT',
+        @sotk_nhan = @sotk_nhan,
+        @found = @remote_exists OUTPUT;
 
     IF EXISTS (SELECT 1 FROM dbo.TaiKhoan WHERE SOTK = @sotk_nhan)
     BEGIN   /* TK nhận cùng chi nhánh: giao dịch cục bộ */
@@ -89,12 +102,18 @@ BEGIN
             VALUES (@sotk_chuyen, @sotien, @sotk_nhan, @manv);
         COMMIT;
     END
-    ELSE IF EXISTS (SELECT 1 FROM $(REMOTE).NGANHANG.dbo.TaiKhoan WHERE SOTK = @sotk_nhan)
+    ELSE IF @remote_exists = 1
     BEGIN   /* TK nhận ở chi nhánh kia: giao dịch phân tán 2PC */
         BEGIN DISTRIBUTED TRANSACTION;
             UPDATE dbo.TaiKhoan SET SODU = SODU - @sotien WHERE SOTK = @sotk_chuyen;
-            UPDATE $(REMOTE).NGANHANG.dbo.TaiKhoan
-               SET SODU = SODU + @sotien WHERE SOTK = @sotk_nhan;
+            SET @sql = N'UPDATE ' + QUOTENAME(@remote) + N'.NGANHANG.dbo.TaiKhoan
+                           SET SODU = SODU + @sotien
+                         WHERE SOTK = @sotk_nhan;';
+            EXEC sp_executesql
+                @sql,
+                N'@sotien money, @sotk_nhan nchar(9)',
+                @sotien = @sotien,
+                @sotk_nhan = @sotk_nhan;
             INSERT dbo.GD_CHUYENTIEN (SOTK_CHUYEN, SOTIEN, SOTK_NHAN, MANV)
             VALUES (@sotk_chuyen, @sotien, @sotk_nhan, @manv);
         COMMIT;
@@ -113,17 +132,33 @@ CREATE OR ALTER PROCEDURE dbo.sp_ChuyenNhanVien
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
-    IF @macn_moi = N'$(LOCALCN)'
+    DECLARE @remote sysname,
+            @localcn nchar(10),
+            @sql nvarchar(max);
+    SELECT TOP (1)
+        @remote = REMOTE_SERVER,
+        @localcn = MACN_LOCAL
+    FROM dbo.THAMSO;
+    IF @remote IS NULL OR @localcn IS NULL
+        BEGIN RAISERROR(N'Chưa cấu hình dbo.THAMSO cho server hiện tại!', 16, 1); RETURN; END
+
+    IF @macn_moi = @localcn
         BEGIN RAISERROR(N'Nhân viên đã thuộc chi nhánh này!', 16, 1); RETURN; END
     IF NOT EXISTS (SELECT 1 FROM dbo.NhanVien WHERE MANV = @manv AND TrangThaiXoa = 0)
         BEGIN RAISERROR(N'Nhân viên không tồn tại tại chi nhánh này!', 16, 1); RETURN; END
 
     BEGIN DISTRIBUTED TRANSACTION;
         /* chèn sang mảnh mới với MACN mới */
-        INSERT $(REMOTE).NGANHANG.dbo.NhanVien
-               (MANV, HO, TEN, DIACHI, CMND, PHAI, SODT, MACN, TrangThaiXoa)
-        SELECT MANV, HO, TEN, DIACHI, CMND, PHAI, SODT, @macn_moi, 0
-        FROM dbo.NhanVien WHERE MANV = @manv;
+        SET @sql = N'INSERT INTO ' + QUOTENAME(@remote) + N'.NGANHANG.dbo.NhanVien
+                        (MANV, HO, TEN, DIACHI, CMND, PHAI, SODT, MACN, TrangThaiXoa)
+                     SELECT MANV, HO, TEN, DIACHI, CMND, PHAI, SODT, @macn_moi, 0
+                       FROM dbo.NhanVien
+                      WHERE MANV = @manv;';
+        EXEC sp_executesql
+            @sql,
+            N'@manv nchar(10), @macn_moi nchar(10)',
+            @manv = @manv,
+            @macn_moi = @macn_moi;
 
         /* mảnh cũ: còn giao dịch tham chiếu -> xóa mềm, không thì xóa hẳn */
         IF EXISTS (SELECT 1 FROM dbo.GD_GOIRUT WHERE MANV = @manv)

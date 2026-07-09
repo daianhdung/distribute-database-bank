@@ -1,6 +1,7 @@
 /* ============================================================
    PHẦN C — PHÂN QUYỀN: 3 nhóm NganHang / ChiNhanh / KhachHang
-   Chạy trên CẢ server1 và server2 (đổi :setvar khi chạy server2).
+    Chạy trên CẢ server1 và server2.
+    Cấu hình site lấy từ dbo.THAMSO(MACN_LOCAL, REMOTE_SERVER).
    Mô hình:
      - Nhóm = server role (R_NGANHANG, R_CHINHANH) + database role
        (r_NganHang, r_ChiNhanh, r_KhachHang) để cấp quyền.
@@ -13,8 +14,6 @@
          ChiNhanh tạo login nhóm ChiNhanh;
          KhachHang không được tạo login.
    ============================================================ */
-:setvar REMOTE SV_TANDINH
-
 USE master;
 GO
 /* Server roles đánh dấu nhóm mức server */
@@ -104,6 +103,14 @@ BEGIN
     IF @nhom = N'KhachHang' AND @cmnd IS NULL
         BEGIN RAISERROR(N'Login khách hàng phải kèm CMND!', 16, 1); RETURN; END
 
+    DECLARE @remote sysname,
+            @sql_remote nvarchar(max);
+    SELECT TOP (1)
+        @remote = REMOTE_SERVER
+    FROM dbo.THAMSO;
+    IF @remote IS NULL
+        BEGIN RAISERROR(N'Chưa cấu hình dbo.THAMSO cho server hiện tại!', 16, 1); RETURN; END
+
     /* --- tạo login + user --- */
     DECLARE @sql nvarchar(max);
     SET @sql = N'CREATE LOGIN ' + QUOTENAME(@login)
@@ -120,7 +127,16 @@ BEGIN
         SET @sql = N'ALTER ROLE r_NganHang ADD MEMBER ' + QUOTENAME(@login);        EXEC (@sql);
         /* login NganHang phải vào được mọi chi nhánh -> nhân sang server kia */
         IF @lan_truyen = 1
-            EXEC $(REMOTE).NGANHANG.dbo.sp_TaoLogin @login, @pass, @nhom, NULL, 0;
+        BEGIN
+            SET @sql_remote = N'EXEC ' + QUOTENAME(@remote) + N'.NGANHANG.dbo.sp_TaoLogin
+                                   @login, @pass, @nhom, NULL, 0;';
+            EXEC sp_executesql
+                @sql_remote,
+                N'@login sysname, @pass nvarchar(128), @nhom nvarchar(20)',
+                @login = @login,
+                @pass = @pass,
+                @nhom = @nhom;
+        END
     END
     ELSE IF @nhom = N'ChiNhanh'
     BEGIN
