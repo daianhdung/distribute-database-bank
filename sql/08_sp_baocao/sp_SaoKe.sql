@@ -50,3 +50,5 @@ BEGIN
     ORDER BY NGAYGD;
 END;
 GO
+GRANT EXECUTE ON dbo.sp_SaoKe TO r_NganHang;
+GO

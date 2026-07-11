@@ -10,11 +10,11 @@
 
 Thiết kế phân mảnh chi tiết: `docs/01_ThietKe_PhanManh.md` (chép vào báo cáo được).
 
-Mỗi procedure đã được tách riêng trong thư mục con tương ứng để dễ bảo trì:
-- `sql/07_sp_giaodich/`
-- `sql/08_sp_baocao/`
-- `sql/09_phanquyen/`
-- `sql/10_server_goc.sql` là manifest trung tâm để trình bày nguồn code
+## Tổ chức code theo nguyên tắc "viết ở server gốc, đẩy xuống site"
+
+- **Mỗi procedure 1 file** trong `sql/07_sp_giaodich/`, `sql/08_sp_baocao/`, `sql/09_phanquyen/` — thân SP **không chứa tên server nào**, mọi khác biệt per-site nằm ở bảng `dbo.THAMSO` (file 01/02) và các SYNONYM `*_Remote` (file 04).
+- `sql/10_server_goc.sql` = manifest gốc: `:r` toàn bộ SP, chạy nguyên văn trên từng site để deploy cùng một bộ code.
+- `sql/09_phanquyen.sql` chỉ còn hạ tầng (server/database role, `LOGIN_KH`, TRUSTWORTHY); `sql/11_demo_logins.sql` tạo login mẫu sau cùng.
 
 ## Thứ tự chạy
 
@@ -25,27 +25,30 @@ cd .. && docker compose up -d sql1 sql2 sql3
 PW='YourStrong!Passw0rd1'
 SQL () { docker exec -i "$1" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C -i /dev/stdin; }
 
-# 2. Tạo mảnh + dữ liệu mẫu
+# 2. Tạo mảnh + dữ liệu mẫu + THAMSO
 SQL sql1 < DoAn_NGANHANG/sql/01_server1_BENTHANH.sql
 SQL sql2 < DoAn_NGANHANG/sql/02_server2_TANDINH.sql
 SQL sql3 < DoAn_NGANHANG/sql/03_server3_TONGHOP.sql
 
-# 3. Linked servers: chạy đúng KHỐI tương ứng trong 04 trên từng server
-# 4. View + trigger: MỤC 1 trên sql1, MỤC 2 (đang comment) trên sql2
-# 5. Replication: khối SERVER1 trên sql1, khối SERVER2 (comment) trên sql2
+# 3. Linked servers + synonym: chạy đúng KHỐI tương ứng trong 04 trên từng server
+# 4. View + trigger (05): chạy NGUYÊN VĂN trên cả sql1 và sql2 (đã dùng synonym)
+SQL sql1 < DoAn_NGANHANG/sql/05_views_triggers.sql
+SQL sql2 < DoAn_NGANHANG/sql/05_views_triggers.sql
+# 5. Replication (06): khối SERVER1 trên sql1, khối SERVER2 (comment) trên sql2
 #    (hoặc làm bằng SSMS GUI để chụp hình Publication/Subscription cho báo cáo)
-# 6. SP giao dịch (07): chạy cùng file trên cả sql1 và sql2, SP tự đọc dbo.THAMSO
-SQL sql1 < DoAn_NGANHANG/sql/07_sp_giaodich.sql
-SQL sql2 < DoAn_NGANHANG/sql/07_sp_giaodich.sql
-# 7. SP báo cáo (08): chạy nguyên văn trên cả sql1 và sql2
-SQL sql1 < DoAn_NGANHANG/sql/08_sp_baocao.sql
-SQL sql2 < DoAn_NGANHANG/sql/08_sp_baocao.sql
-# 8. Phân quyền (09): chạy trên sql1 và sql2, SP tự lấy cấu hình từ dbo.THAMSO
+# 6. Hạ tầng phân quyền (09): chạy nguyên văn trên cả sql1 và sql2
 SQL sql1 < DoAn_NGANHANG/sql/09_phanquyen.sql
 SQL sql2 < DoAn_NGANHANG/sql/09_phanquyen.sql
 
-# 9. Nếu cần 1 file trung tâm để báo cáo/triển khai nguồn code
-cat DoAn_NGANHANG/sql/10_server_goc.sql
+# 7. DEPLOY TOÀN BỘ SP từ manifest gốc (file 10 dùng :r nên phải chạy
+#    trong container với thư mục sql/ copy vào, hoặc SSMS SQLCMD Mode)
+docker cp DoAn_NGANHANG/sql sql1:/tmp/sql
+docker cp DoAn_NGANHANG/sql sql2:/tmp/sql
+docker exec -w /tmp/sql sql1 /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C -i 10_server_goc.sql
+docker exec -w /tmp/sql sql2 /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C -i 10_server_goc.sql
+
+# 8. Login demo (sau cùng — cần sp_TaoLogin có mặt ở cả 2 server)
+SQL sql1 < DoAn_NGANHANG/sql/11_demo_logins.sql
 ```
 
 Ghi chú SSMS/Azure Data Studio: kết nối `localhost,14331 / 14332 / 14333`, user `sa`.

@@ -44,13 +44,16 @@
 | 2 | `sql/01_server1_BENTHANH.sql` | SERVER1 | Tạo database + 6 bảng (mảnh BENTHANH) + dữ liệu mẫu |
 | 3 | `sql/02_server2_TANDINH.sql` | SERVER2 | Y hệt file trên nhưng cho mảnh TANDINH |
 | 4 | `sql/03_server3_TONGHOP.sql` | SERVER3 | Tạo bảng `ChiNhanh` + `KhachHang` (rỗng — chờ replication đổ dữ liệu về) |
-| 5 | `sql/04_linked_servers.sql` | cả 3 server | Khai báo "đường dây nóng" giữa các server (linked server) để server này truy vấn được dữ liệu server kia |
-| 6 | `sql/05_views_triggers.sql` | SERVER1 + SERVER2 | View toàn cục (`V_..._ALL` = gộp dữ liệu 2 mảnh) + 3 trigger giữ ràng buộc xuyên server |
+| 5 | `sql/04_linked_servers.sql` | cả 3 server | Khai báo "đường dây nóng" giữa các server (linked server) + **SYNONYM `*_Remote`** — tên cục bộ trỏ sang bảng server kia, là lớp cấu hình per-site để mọi code phía trên viết 1 lần |
+| 6 | `sql/05_views_triggers.sql` | SERVER1 + SERVER2 | View toàn cục (`V_..._ALL` = gộp dữ liệu 2 mảnh) + 3 trigger giữ ràng buộc xuyên server — **chạy nguyên văn cả 2 server** (dùng synonym, không hard-code tên server) |
 | 7 | `sql/06_replication.sql` | SERVER1 + SERVER2 | Cấu hình replication đẩy `KhachHang` về SERVER3 |
-| 8 | `sql/07_sp_giaodich.sql` | SERVER1 + SERVER2 | 4 thủ tục nghiệp vụ: gửi tiền, rút tiền, chuyển tiền (có 2PC), chuyển nhân viên |
-| 9 | `sql/08_sp_baocao.sql` | SERVER1 + SERVER2 | 3 thủ tục báo cáo phần B: sao kê, liệt kê TK mở, DS khách hàng |
-| 10 | `sql/09_phanquyen.sql` | SERVER1 + SERVER2 | Phần C: 3 nhóm quyền, thủ tục tạo login, sao kê riêng cho khách hàng |
-| 11 | `README.md` | — | Thứ tự chạy + kịch bản demo nhanh |
+| 8 | `sql/07_sp_giaodich/` (5 file, mỗi SP 1 file) | qua manifest 10 | Gửi tiền, rút tiền, chuyển tiền (2PC), chuyển nhân viên (2PC), phục hồi nhân viên — thân SP đọc `dbo.THAMSO` thay vì hard-code server |
+| 9 | `sql/08_sp_baocao/` (3 file) | qua manifest 10 | 3 SP báo cáo phần B: sao kê, liệt kê TK mở, DS khách hàng (kèm GRANT ngay trong file) |
+| 10 | `sql/09_phanquyen.sql` | SERVER1 + SERVER2 | **Chỉ hạ tầng** phần C: server/database role, bảng `LOGIN_KH`, TRUSTWORTHY — chạy nguyên văn |
+| 11 | `sql/09_phanquyen/` (3 file) | qua manifest 10 | 3 SP phần C: `sp_GetNhom`, `sp_TaoLogin`, `sp_SaoKe_KH` |
+| 12 | `sql/10_server_goc.sql` | SERVER1 + SERVER2 | **Manifest server gốc**: `:r` toàn bộ 11 SP — điểm deploy duy nhất, mọi site nhận cùng một bộ code |
+| 13 | `sql/11_demo_logins.sql` | SERVER1, chạy sau cùng | Tạo 3 login demo qua `sp_TaoLogin` |
+| 14 | `README.md` | — | Thứ tự chạy + kịch bản demo nhanh |
 
 ## 3. Khớp nối giữa các file (file nào phụ thuộc file nào)
 
@@ -60,27 +63,33 @@ docker-compose.yml  ──dựng──►  sql1, sql2, sql3 (3 container SQL Ser
         ▼  (phải chạy trước tiên)
 01 / 02 / 03  ──tạo──►  database NGANHANG + bảng + dữ liệu trên từng server
         │
-        ▼  (bảng phải có trước thì linked server mới có gì để truy vấn)
+        ▼  (bảng phải có trước thì linked server mới có gì để truy vấn;
+            01/02 còn nạp dbo.THAMSO — cấu hình per-site cho SP)
 04_linked_servers  ──tạo──►  tên SV_BENTHANH / SV_TANDINH / SV_TONGHOP
+        │                    + SYNONYM *_Remote (trỏ sang bảng server kia)
         │
-        ▼  (view/trigger viết dựa trên TÊN linked server này)
+        ▼  (view/trigger chỉ gọi tên synonym -> cùng 1 văn bản chạy mọi site)
 05_views_triggers  ──tạo──►  V_KhachHang_ALL, V_TaiKhoan_ALL,
         │                    V_GD_CHUYENTIEN_ALL + 3 trigger
         │
         ├──► 06_replication:  đẩy KhachHang về server3 (độc lập nhánh dưới)
         │
-        ▼  (SP dùng view + linked server ở trên)
-07_sp_giaodich ─┬─► sp_ChuyenTien  dùng  $(REMOTE).NGANHANG.dbo.TaiKhoan (file 04)
-                └─► trigger file 05 tự động kiểm tra khi SP insert
-08_sp_baocao   ───► sp_SaoKe  dùng  V_GD_CHUYENTIEN_ALL (file 05)
+        ▼  (role phải có trước, vì file SP có GRANT tới role)
+09_phanquyen (hạ tầng)  ──►  R_NGANHANG/R_CHINHANH, r_*, LOGIN_KH
         │
-        ▼  (phân quyền GRANT lên các SP nên SP phải có trước)
-09_phanquyen   ───► GRANT EXECUTE ON sp_SaoKe... TO r_NganHang
-                    sp_SaoKe_KH gọi lại sp_SaoKe (file 08)
-                    sp_TaoLogin gọi chính nó trên server kia (file 04)
+        ▼  (deploy SP: 1 manifest kéo 11 file, chạy y hệt trên 2 site)
+10_server_goc  ──:r──►  07_sp_giaodich/*  (sp_ChuyenTien đọc THAMSO,
+        │                trigger file 05 tự kiểm tra khi SP insert)
+        │               08_sp_baocao/*    (sp_SaoKe dùng V_GD_CHUYENTIEN_ALL)
+        │               09_phanquyen/*    (sp_SaoKe_KH gọi sp_SaoKe;
+        │                sp_TaoLogin gọi chính nó trên server kia qua THAMSO)
+        ▼
+11_demo_logins  ──►  gọi sp_TaoLogin tạo admin_nh / nv_cn / kh_an
 ```
 
-**Tóm tắt bằng lời:** compose dựng máy → 01-03 tạo dữ liệu → 04 nối dây giữa các máy → 05 tạo "kính nhìn xuyên server" (view) và "hàng rào" (trigger) → 06 bật dòng chảy dữ liệu về server3 → 07-08 viết nghiệp vụ/báo cáo dùng kính+dây ở trên → 09 khóa quyền lại theo 3 nhóm. **Sai thứ tự là lỗi** (ví dụ chạy 05 trước 04 → lỗi "could not find server SV_TANDINH").
+**Tóm tắt bằng lời:** compose dựng máy → 01-03 tạo dữ liệu + `THAMSO` → 04 nối dây (linked server) và đặt "biệt danh" (synonym) cho bảng server kia → 05 tạo "kính nhìn xuyên server" (view) và "hàng rào" (trigger) → 06 bật dòng chảy dữ liệu về server3 → 09 dựng khung quyền → 10 deploy toàn bộ SP từ manifest gốc → 11 tạo login demo. **Sai thứ tự là lỗi** (chạy 05 trước 04 → "could not find object KhachHang_Remote"; chạy 10 trước 09 → GRANT tới role chưa tồn tại).
+
+**Vì sao SP viết 1 lần chạy được mọi site?** Thân SP không chứa tên server nào. Hai chỗ "khác nhau giữa các site" bị đẩy xuống tầng cấu hình: bảng `dbo.THAMSO` (MACN cục bộ + tên linked server kia — SP đọc lúc chạy) và SYNONYM `*_Remote` (view/trigger dùng lúc tạo). Đây chính là nguyên tắc "viết SP ở server gốc rồi đẩy xuống site phân mảnh": `10_server_goc.sql` là điểm hội tụ, các site chỉ nhận bản sao.
 
 ---
 
@@ -161,8 +170,9 @@ Hai mảnh **rời nhau theo MACN** nên đổ chung 1 bảng không bao giờ �
 **Định nghĩa:** khai báo trong SQL Server cho phép server A thực hiện truy vấn trên server B như bảng của mình, qua tên 4 phần: `[TênLink].[Database].[Schema].[Bảng]`.
 
 **Trong bài:** `SV_BENTHANH`, `SV_TANDINH`, `SV_TONGHOP` (file 04). Dùng ở:
-- View toàn cục: `V_TaiKhoan_ALL = TaiKhoan local ∪ SV_TANDINH.NGANHANG.dbo.TaiKhoan`
-- `sp_ChuyenTien` cộng tiền vào TK ở server kia
+- **SYNONYM** `*_Remote` (cũng ở file 04): bí danh cục bộ trỏ sang bảng server kia, ví dụ trên server1 `dbo.TaiKhoan_Remote → SV_TANDINH.NGANHANG.dbo.TaiKhoan`. Nhờ đó view/trigger chỉ gọi tên bí danh, không dính tên server.
+- View toàn cục: `V_TaiKhoan_ALL = TaiKhoan (local) ∪ TaiKhoan_Remote`
+- `sp_ChuyenTien` cộng tiền vào TK ở server kia (đọc tên linked server từ `dbo.THAMSO`)
 - Trigger kiểm tra CMND/số TK bên server kia
 - `rpc out = true`: cho phép **gọi thủ tục** của server kia (dùng khi `sp_TaoLogin` tự nhân login sang server còn lại).
 
@@ -258,12 +268,12 @@ Nối SSMS / Azure Data Studio vào `localhost,14331` (sql1), `localhost,14332` 
 | 1 | `01_server1_BENTHANH.sql` | ✅ | | | |
 | 2 | `02_server2_TANDINH.sql` | | ✅ | | |
 | 3 | `03_server3_TONGHOP.sql` | | | ✅ | |
-| 4 | `04_linked_servers.sql` | ✅ | ✅ | ✅ | mỗi server chạy **đúng khối của mình** trong file |
-| 5 | `05_views_triggers.sql` | ✅ MỤC 1 | ✅ MỤC 2 | | MỤC 2 đang trong `/* */` — bỏ comment rồi chạy |
+| 4 | `04_linked_servers.sql` | ✅ | ✅ | ✅ | mỗi server chạy **đúng khối của mình** trong file (linked server + synonym) |
+| 5 | `05_views_triggers.sql` | ✅ | ✅ | | chạy **nguyên văn**, không sửa gì (đã dùng synonym) |
 | 6 | `06_replication.sql` | ✅ khối 1 | ✅ khối 2 | | hoặc làm bằng SSMS GUI để chụp hình báo cáo |
-| 7 | `07_sp_giaodich.sql` | ✅ | ✅ | | **bật SQLCMD Mode** (SSMS: menu Query > SQLCMD Mode). Trên sql2 sửa 2 dòng đầu: `REMOTE=SV_BENTHANH`, `LOCALCN=TANDINH` |
-| 8 | `08_sp_baocao.sql` | ✅ | ✅ | | chạy nguyên văn, không sửa gì |
-| 9 | `09_phanquyen.sql` | ✅ | ✅ | | SQLCMD Mode; trên sql2 sửa `REMOTE=SV_BENTHANH` |
+| 7 | `09_phanquyen.sql` | ✅ | ✅ | | hạ tầng role — chạy nguyên văn, TRƯỚC bước 8 |
+| 8 | `10_server_goc.sql` | ✅ | ✅ | | **bật SQLCMD Mode** (SSMS: Query > SQLCMD Mode) vì dùng `:r`; mở file từ thư mục `sql/` để đường dẫn tương đối đúng. Deploy 1 lần đủ 11 SP |
+| 9 | `11_demo_logins.sql` | ✅ | | | chạy bằng `sa`, sau cùng (login NganHang tự lan sang sql2) |
 
 Chưa kịp cấu hình replication mà cần demo server3: mở comment khối FALLBACK trong file 03 (nạp tay KH qua linked server).
 

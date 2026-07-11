@@ -17,3 +17,5 @@ BEGIN
     ORDER BY t.MACN, t.NGAYMOTK;
 END;
 GO
+GRANT EXECUTE ON dbo.sp_LietKeTaiKhoanMo TO r_NganHang;
+GO

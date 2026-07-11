@@ -1,39 +1,43 @@
 /* ============================================================
    VIEW TOÀN CỤC + TRIGGER RÀNG BUỘC LIÊN MẢNH
-   Chạy MỤC 1 trên SERVER1, MỤC 2 trên SERVER2.
-   (giống hệt nhau, chỉ đảo tên linked server)
+   Chạy NGUYÊN VĂN trên cả SERVER1 và SERVER2 — không sửa gì.
+   Tham chiếu server kia qua SYNONYM *_Remote (khai báo per-site
+   trong 04_linked_servers.sql), nên văn bản script giống hệt
+   nhau ở mọi site: viết 1 lần ở gốc, đẩy xuống các site.
    ============================================================ */
-
-/* ##################### MỤC 1 — SERVER1 ##################### */
 USE NGANHANG;
 GO
-CREATE VIEW dbo.V_KhachHang_ALL AS
+
+/* ---------- View toàn cục: hợp mảnh cục bộ + mảnh server kia ---------- */
+CREATE OR ALTER VIEW dbo.V_KhachHang_ALL AS
     SELECT * FROM dbo.KhachHang
     UNION ALL
-    SELECT * FROM SV_TANDINH.NGANHANG.dbo.KhachHang;
+    SELECT * FROM dbo.KhachHang_Remote;
 GO
-CREATE VIEW dbo.V_TaiKhoan_ALL AS
+CREATE OR ALTER VIEW dbo.V_TaiKhoan_ALL AS
     SELECT * FROM dbo.TaiKhoan
     UNION ALL
-    SELECT * FROM SV_TANDINH.NGANHANG.dbo.TaiKhoan;
+    SELECT * FROM dbo.TaiKhoan_Remote;
 GO
-CREATE VIEW dbo.V_GD_CHUYENTIEN_ALL AS
+CREATE OR ALTER VIEW dbo.V_GD_CHUYENTIEN_ALL AS
     SELECT * FROM dbo.GD_CHUYENTIEN
     UNION ALL
-    SELECT * FROM SV_TANDINH.NGANHANG.dbo.GD_CHUYENTIEN;
+    SELECT * FROM dbo.GD_CHUYENTIEN_Remote;
 GO
-CREATE VIEW dbo.V_NhanVien_ALL AS
+CREATE OR ALTER VIEW dbo.V_NhanVien_ALL AS
     SELECT * FROM dbo.NhanVien
     UNION ALL
-    SELECT * FROM SV_TANDINH.NGANHANG.dbo.NhanVien;
+    SELECT * FROM dbo.NhanVien_Remote;
 GO
 
+/* ---------- Trigger ràng buộc toàn cục ---------- */
+
 /* CMND khách hàng duy nhất TOÀN HỆ THỐNG (PK chỉ giữ trong 1 mảnh) */
-CREATE TRIGGER dbo.trg_KH_CMND_ToanCuc ON dbo.KhachHang
+CREATE OR ALTER TRIGGER dbo.trg_KH_CMND_ToanCuc ON dbo.KhachHang
 AFTER INSERT AS
 BEGIN
     IF EXISTS (SELECT 1 FROM inserted i
-               JOIN SV_TANDINH.NGANHANG.dbo.KhachHang r ON r.CMND = i.CMND)
+               JOIN dbo.KhachHang_Remote r ON r.CMND = i.CMND)
     BEGIN
         RAISERROR(N'CMND đã tồn tại ở chi nhánh khác!', 16, 1);
         ROLLBACK TRANSACTION;
@@ -42,7 +46,7 @@ END;
 GO
 
 /* Chủ tài khoản phải tồn tại trong KhachHang (có thể ở mảnh khác) */
-CREATE TRIGGER dbo.trg_TK_CheckCMND ON dbo.TaiKhoan
+CREATE OR ALTER TRIGGER dbo.trg_TK_CheckCMND ON dbo.TaiKhoan
 AFTER INSERT, UPDATE AS
 BEGIN
     IF EXISTS (SELECT 1 FROM inserted i
@@ -56,7 +60,7 @@ END;
 GO
 
 /* Tài khoản nhận chuyển tiền phải tồn tại (có thể ở mảnh khác) */
-CREATE TRIGGER dbo.trg_GDCT_CheckTKNhan ON dbo.GD_CHUYENTIEN
+CREATE OR ALTER TRIGGER dbo.trg_GDCT_CheckTKNhan ON dbo.GD_CHUYENTIEN
 AFTER INSERT, UPDATE AS
 BEGIN
     IF EXISTS (SELECT 1 FROM inserted i
@@ -68,66 +72,3 @@ BEGIN
     END
 END;
 GO
-
-
-/* ##################### MỤC 2 — SERVER2 #####################
-   (chạy nguyên khối dưới đây trên sql2)                      */
-/*
-USE NGANHANG;
-GO
-CREATE VIEW dbo.V_KhachHang_ALL AS
-    SELECT * FROM dbo.KhachHang
-    UNION ALL
-    SELECT * FROM SV_BENTHANH.NGANHANG.dbo.KhachHang;
-GO
-CREATE VIEW dbo.V_TaiKhoan_ALL AS
-    SELECT * FROM dbo.TaiKhoan
-    UNION ALL
-    SELECT * FROM SV_BENTHANH.NGANHANG.dbo.TaiKhoan;
-GO
-CREATE VIEW dbo.V_GD_CHUYENTIEN_ALL AS
-    SELECT * FROM dbo.GD_CHUYENTIEN
-    UNION ALL
-    SELECT * FROM SV_BENTHANH.NGANHANG.dbo.GD_CHUYENTIEN;
-GO
-CREATE VIEW dbo.V_NhanVien_ALL AS
-    SELECT * FROM dbo.NhanVien
-    UNION ALL
-    SELECT * FROM SV_BENTHANH.NGANHANG.dbo.NhanVien;
-GO
-CREATE TRIGGER dbo.trg_KH_CMND_ToanCuc ON dbo.KhachHang
-AFTER INSERT AS
-BEGIN
-    IF EXISTS (SELECT 1 FROM inserted i
-               JOIN SV_BENTHANH.NGANHANG.dbo.KhachHang r ON r.CMND = i.CMND)
-    BEGIN
-        RAISERROR(N'CMND đã tồn tại ở chi nhánh khác!', 16, 1);
-        ROLLBACK TRANSACTION;
-    END
-END;
-GO
-CREATE TRIGGER dbo.trg_TK_CheckCMND ON dbo.TaiKhoan
-AFTER INSERT, UPDATE AS
-BEGIN
-    IF EXISTS (SELECT 1 FROM inserted i
-               WHERE NOT EXISTS (SELECT 1 FROM dbo.V_KhachHang_ALL k
-                                 WHERE k.CMND = i.CMND))
-    BEGIN
-        RAISERROR(N'CMND chủ tài khoản không tồn tại trong hệ thống!', 16, 1);
-        ROLLBACK TRANSACTION;
-    END
-END;
-GO
-CREATE TRIGGER dbo.trg_GDCT_CheckTKNhan ON dbo.GD_CHUYENTIEN
-AFTER INSERT, UPDATE AS
-BEGIN
-    IF EXISTS (SELECT 1 FROM inserted i
-               WHERE NOT EXISTS (SELECT 1 FROM dbo.V_TaiKhoan_ALL t
-                                 WHERE t.SOTK = i.SOTK_NHAN))
-    BEGIN
-        RAISERROR(N'Số tài khoản nhận không tồn tại trong hệ thống!', 16, 1);
-        ROLLBACK TRANSACTION;
-    END
-END;
-GO
-*/

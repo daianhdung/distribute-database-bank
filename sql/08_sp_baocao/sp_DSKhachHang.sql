@@ -15,3 +15,5 @@ BEGIN
     ORDER BY k.MACN, RTRIM(k.HO) + N' ' + RTRIM(k.TEN);
 END;
 GO
+GRANT EXECUTE ON dbo.sp_DSKhachHang TO r_NganHang;
+GO
